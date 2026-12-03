@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { deleteAppSession } from "@/lib/account-service";
+import { hasAllowedOrigin } from "@/lib/origin";
 import { SESSION_COOKIE_NAME } from "@/lib/session";
 
 export const runtime = "nodejs";
 
 export async function POST(request: NextRequest) {
+  if (!hasAllowedOrigin(request)) {
+    return NextResponse.json({ error: "مبدأ درخواست مجاز نیست." }, { status: 403 });
+  }
+
   const rawToken = request.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (rawToken) await deleteAppSession(rawToken);
 
