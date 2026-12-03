@@ -408,6 +408,7 @@ export function createFleetMcpServer(accountId: string | null) {
       annotations: { readOnlyHint: true, openWorldHint: true }
       },
       async () => {
+        if (!accountId) return authenticationRequiredResult();
         try {
           const fleet = await fetchAllDevices(accountId);
           const matches = fleet.devices.filter((device) => statusCode(device.status) === item.code);
