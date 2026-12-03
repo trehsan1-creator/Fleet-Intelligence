@@ -68,6 +68,16 @@ export function hashIdentifier(identifier: string): string {
   return createHmac("sha256", key).update(identifier).digest("hex");
 }
 
+export function hashLoginAttempt(identifier: string, ipAddress: string): string {
+  const key = createHmac("sha256", encryptionKey())
+    .update("fleet-intelligence:login-throttle:v1")
+    .digest();
+
+  return createHmac("sha256", key)
+    .update(`${identifier}:${ipAddress}`)
+    .digest("hex");
+}
+
 export function newSessionToken(): string {
   return randomBytes(32).toString("base64url");
 }
