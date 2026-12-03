@@ -130,6 +130,42 @@ async function fetchAllDevices(accountId: string) {
   };
 }
 
+function normalizeDashboardDetail(value: unknown): JsonObject | null {
+  if (!isObject(value)) return null;
+
+  // Return operational fields only. Never expose account contact details,
+  // SIM numbers, driver avatars, or other unnecessary personal identifiers.
+  const allowedFields = [
+    "id",
+    "name",
+    "nickname",
+    "carModel",
+    "carPlate",
+    "timezoneAttribute",
+    "modelName",
+    "isActive",
+    "lastFixTime",
+    "lastUpdate",
+    "firstFixTime",
+    "expiresAt",
+    "lastSuccessfulConfigurationAt",
+    "hasValidPlan",
+    "lastPlanType",
+    "isEnabled",
+    "status",
+    "onlineStatus",
+    "speedLimit",
+    "fuelConsumption",
+    "fuelConsumptionType"
+  ] as const;
+
+  const normalized: JsonObject = {};
+  for (const field of allowedFields) {
+    if (value[field] !== undefined) normalized[field] = value[field];
+  }
+  return normalized;
+}
+
 async function fetchDeviceDashboard(accountId: string, deviceId: string) {
   const response = await requestOnTime2(
     accountId,
@@ -143,7 +179,7 @@ async function fetchDeviceDashboard(accountId: string, deviceId: string) {
 
   return {
     deviceId,
-    deviceDetail: payload?.deviceDetail ?? null,
+    deviceDetail: normalizeDashboardDetail(payload?.deviceDetail),
     lastPosition: payload?.lastPosition ?? null
   };
 }
@@ -292,7 +328,7 @@ export function createFleetMcpServer(accountId: string) {
     "get_device_location",
     {
       title: "Get device last position",
-      description: "آخرین موقعیت و جزئیات داشبورد دستگاه را از endpoint تأییدشده OnTime2 دریافت می‌کند. خروجی lastPosition خام است و شامل فیلدهای واقعی API مانند زمان Fix، اعتبار موقعیت و سرعت خواهد بود؛ نام فیلد مختصات حدس زده نمی‌شود.",
+      description: "آخرین موقعیت و جزئیات عملیاتی دستگاه را از endpoint تأییدشده OnTime2 دریافت می‌کند. اطلاعات تماس مالک، شماره سیم‌کارت و شناسه‌های غیرضروری حذف می‌شوند؛ خروجی lastPosition شامل فیلدهای واقعی API مانند زمان Fix، اعتبار موقعیت، مختصات و سرعت است.",
       inputSchema: z.object({
         deviceId: z.union([z.string().trim().min(1).max(128), z.number().int()])
       }),
