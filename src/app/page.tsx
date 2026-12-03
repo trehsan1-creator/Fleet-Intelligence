@@ -63,6 +63,29 @@ export default function HomePage() {
     }
   }
 
+  async function handleDisconnect() {
+    const confirmed = window.confirm(
+      "اتصال OnTime2 و اطلاعات ورود رمزنگاری‌شده از سرور حذف شود؟"
+    );
+    if (!confirmed) return;
+
+    setSubmitting(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/auth/disconnect", { method: "POST" });
+      if (!response.ok) {
+        setMessage("حذف اتصال ناموفق بود. دوباره تلاش کنید.");
+        return;
+      }
+      setSession({ authenticated: false });
+      setDevices(null);
+      setIdentifier("");
+      setMessage("اتصال و اطلاعات ذخیره‌شده حذف شد.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   async function handleLogout() {
     setSubmitting(true);
     setMessage("");
@@ -171,6 +194,9 @@ export default function HomePage() {
               </button>
               <button className="button button-quiet" onClick={handleLogout} disabled={submitting}>
                 خروج
+              </button>
+              <button className="button button-danger" onClick={handleDisconnect} disabled={submitting}>
+                قطع اتصال و حذف اطلاعات
               </button>
             </div>
 
