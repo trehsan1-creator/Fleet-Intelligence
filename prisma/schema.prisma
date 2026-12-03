@@ -21,7 +21,10 @@ model OnTime2Account {
   apiKeyLastUsedAt      DateTime?
   createdAt             DateTime     @default(now())
   updatedAt             DateTime     @updatedAt
-  sessions              AppSession[]
+  sessions                    AppSession[]
+  oauthAuthorizationCodes     OAuthAuthorizationCode[]
+  oauthAccessTokens           OAuthAccessToken[]
+  oauthRefreshTokens          OAuthRefreshToken[]
 
   @@index([updatedAt])
 }
@@ -44,4 +47,72 @@ model LoginThrottle {
   windowStartedAt DateTime @default(now())
   blockedUntil    DateTime?
   updatedAt       DateTime @updatedAt
+}
+
+
+model OAuthClient {
+  clientId                  String                    @id
+  clientName                String
+  redirectUris              Json
+  grantTypes                Json
+  responseTypes             Json
+  tokenEndpointAuthMethod   String                    @default("none")
+  createdAt                 DateTime                  @default(now())
+  authorizationCodes        OAuthAuthorizationCode[]
+  accessTokens              OAuthAccessToken[]
+  refreshTokens             OAuthRefreshToken[]
+}
+
+model OAuthAuthorizationCode {
+  id                    String         @id @default(cuid())
+  codeHash              String         @unique
+  clientId              String
+  accountId             String
+  redirectUri           String
+  resource              String
+  scope                 String
+  codeChallenge         String
+  codeChallengeMethod   String
+  expiresAt             DateTime
+  usedAt                DateTime?
+  createdAt             DateTime       @default(now())
+  client                OAuthClient    @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  account               OnTime2Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@index([accountId])
+}
+
+model OAuthAccessToken {
+  id          String         @id @default(cuid())
+  tokenHash   String         @unique
+  clientId    String
+  accountId   String
+  resource    String
+  scope       String
+  expiresAt   DateTime
+  createdAt   DateTime       @default(now())
+  revokedAt   DateTime?
+  client      OAuthClient    @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  account     OnTime2Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@index([accountId])
+}
+
+model OAuthRefreshToken {
+  id          String         @id @default(cuid())
+  tokenHash   String         @unique
+  clientId    String
+  accountId   String
+  resource    String
+  scope       String
+  expiresAt   DateTime
+  createdAt   DateTime       @default(now())
+  revokedAt   DateTime?
+  client      OAuthClient    @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  account     OnTime2Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@index([accountId])
 }

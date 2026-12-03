@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { requestOnTime2 } from "@/lib/account-service";
+import { oauthAuthorizationChallenge } from "@/lib/oauth-service";
 
 type JsonObject = Record<string, unknown>;
 type DeviceRecord = JsonObject & {
@@ -68,6 +69,23 @@ function jsonResult(value: JsonObject) {
     structuredContent: value
   };
 }
+
+function authenticationRequiredResult() {
+  return {
+    content: [{
+      type: "text" as const,
+      text: "برای مشاهده اطلاعات ناوگان، ابتدا اتصال حساب OnTime2 خود را در Farzam Intelligence تأیید کنید."
+    }],
+    isError: true,
+    _meta: {
+      "mcp/www_authenticate": [oauthAuthorizationChallenge()]
+    }
+  };
+}
+
+const protectedToolMeta = {
+  securitySchemes: [{ type: "oauth2", scopes: ["fleet.read"] }]
+} as const;
 
 function errorResult(error: unknown) {
   const message = error instanceof Error
@@ -188,7 +206,7 @@ function displayName(device: DeviceRecord) {
   return device.nickname || device.name || String(device.id ?? "بدون شناسه");
 }
 
-export function createFleetMcpServer(accountId: string) {
+export function createFleetMcpServer(accountId: string | null) {
   const server = new McpServer({
     name: "fleet-intelligence",
     version: "1.0.0"
@@ -199,9 +217,11 @@ export function createFleetMcpServer(accountId: string) {
     {
       title: "Fleet overview",
       description: "گزارش زنده و خلاصه ناوگان متصل به حساب OnTime2 را می‌دهد؛ تعداد کل، تعداد دریافت‌شده و تفکیک وضعیت‌های تأییدشده را برمی‌گرداند.",
+      _meta: protectedToolMeta,
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
     async () => {
+      if (!accountId) return authenticationRequiredResult();
       try {
         const fleet = await fetchAllDevices(accountId);
         const counts = {
@@ -250,9 +270,11 @@ export function createFleetMcpServer(accountId: string) {
         pageNumber: z.number().int().min(1).max(1000).optional(),
         pageSize: z.number().int().min(1).max(100).optional()
       }),
+      _meta: protectedToolMeta,
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
     async ({ pageNumber, pageSize }) => {
+      if (!accountId) return authenticationRequiredResult();
       try {
         const page = await fetchDevicePage(accountId, pageNumber ?? 1, pageSize ?? 100);
         return jsonResult({
@@ -276,9 +298,11 @@ export function createFleetMcpServer(accountId: string) {
         query: z.string().trim().min(1).max(128),
         limit: z.number().int().min(1).max(100).optional()
       }),
+      _meta: protectedToolMeta,
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
     async ({ query, limit }) => {
+      if (!accountId) return authenticationRequiredResult();
       try {
         const fleet = await fetchAllDevices(accountId);
         const needle = query.toLocaleLowerCase();
@@ -306,9 +330,11 @@ export function createFleetMcpServer(accountId: string) {
       inputSchema: z.object({
         deviceId: z.union([z.string().trim().min(1).max(128), z.number().int()])
       }),
+      _meta: protectedToolMeta,
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
     async ({ deviceId }) => {
+      if (!accountId) return authenticationRequiredResult();
       try {
         const fleet = await fetchAllDevices(accountId);
         const device = fleet.devices.find((item) => String(item.id) === String(deviceId));
@@ -332,9 +358,11 @@ export function createFleetMcpServer(accountId: string) {
       inputSchema: z.object({
         deviceId: z.union([z.string().trim().min(1).max(128), z.number().int()])
       }),
+      _meta: protectedToolMeta,
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
     async ({ deviceId }) => {
+      if (!accountId) return authenticationRequiredResult();
       try {
         return jsonResult(await fetchDeviceDashboard(accountId, String(deviceId)));
       } catch (error) {
@@ -376,9 +404,11 @@ export function createFleetMcpServer(accountId: string) {
       {
         title: item.title,
         description: item.description,
-        annotations: { readOnlyHint: true, openWorldHint: true }
+        _meta: protectedToolMeta,
+      annotations: { readOnlyHint: true, openWorldHint: true }
       },
       async () => {
+        if (!accountId) return authenticationRequiredResult();
         try {
           const fleet = await fetchAllDevices(accountId);
           const matches = fleet.devices.filter((device) => statusCode(device.status) === item.code);
@@ -403,9 +433,11 @@ export function createFleetMcpServer(accountId: string) {
       inputSchema: z.object({
         staleAfterHours: z.number().int().min(1).max(720).optional()
       }),
+      _meta: protectedToolMeta,
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
     async ({ staleAfterHours }) => {
+      if (!accountId) return authenticationRequiredResult();
       try {
         const thresholdHours = staleAfterHours ?? 24;
         const fleet = await fetchAllDevices(accountId);

@@ -124,6 +124,20 @@ export default function HomePage() {
       setPassword("");
       setMessage("اتصال حساب OnTime2 با موفقیت برقرار شد.");
       setShowConnectForm(false);
+
+      const returnTo = new URLSearchParams(window.location.search).get("returnTo");
+      if (returnTo) {
+        try {
+          const target = new URL(returnTo, window.location.origin);
+          if (target.origin === window.location.origin) {
+            window.location.assign(target.toString());
+            return;
+          }
+        } catch {
+          // Ignore invalid return targets and continue to the account dashboard.
+        }
+      }
+
       await loadSession();
     } catch {
       setMessage("ارتباط با سرور برقرار نشد.");
