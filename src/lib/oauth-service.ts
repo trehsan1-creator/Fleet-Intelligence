@@ -15,22 +15,22 @@ export function oauthBaseUrl(): string {
 }
 
 export function mcpResourceUri(): string {
-  return \`\${oauthBaseUrl()}/api/mcp\`;
+  return `${oauthBaseUrl()}/api/mcp`;
 }
 
 export function protectedResourceMetadataUrl(): string {
-  return \`\${oauthBaseUrl()}/.well-known/oauth-protected-resource/api/mcp\`;
+  return `${oauthBaseUrl()}/.well-known/oauth-protected-resource/api/mcp`;
 }
 
 export function oauthAuthorizationChallenge(): string {
-  return \`Bearer resource_metadata="\${protectedResourceMetadataUrl()}", error="invalid_token", error_description="Connect your OnTime2 account to Farzam Intelligence."\`;
+  return `Bearer resource_metadata="${protectedResourceMetadataUrl()}", error="invalid_token", error_description="Connect your OnTime2 account to Farzam Intelligence."`;
 }
 
 export async function registerOAuthClient(input: {
   clientName: string;
   redirectUris: string[];
 }) {
-  const clientId = \`fi_client_\${randomBytes(24).toString("base64url")}\`;
+  const clientId = `fi_client_${randomBytes(24).toString("base64url")}`;
   return prisma.oAuthClient.create({
     data: {
       clientId,
@@ -95,8 +95,8 @@ async function issueTokenPair(input: {
   resource: string;
   scope: string;
 }) {
-  const accessToken = \`fi_at_\${randomBytes(32).toString("base64url")}\`;
-  const refreshToken = \`fi_rt_\${randomBytes(48).toString("base64url")}\`;
+  const accessToken = `fi_at_${randomBytes(32).toString("base64url")}`;
+  const refreshToken = `fi_rt_${randomBytes(48).toString("base64url")}`;
   const now = new Date();
   const accessExpiresAt = new Date(now.getTime() + ACCESS_TOKEN_TTL_SECONDS * 1000);
   const refreshExpiresAt = new Date(now.getTime() + REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
