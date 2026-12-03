@@ -177,3 +177,8 @@ export async function requestOnTime2(
   const replacementToken = await renewToken(accountId, firstToken);
   return callOnTime2(replacementToken, path, init);
 }
+
+export async function disconnectOnTime2Account(accountId: string) {
+  // Cascading delete removes all browser sessions and encrypted credentials/tokens.
+  await prisma.onTime2Account.delete({ where: { id: accountId } });
+}
