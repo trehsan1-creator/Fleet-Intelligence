@@ -7,16 +7,22 @@ type SessionState = {
   account?: { identifier: string };
 };
 
+type ApiKeyInfo = {
+  hasApiKey: boolean;
+  prefix: string | null;
+  createdAt: string | null;
+  lastUsedAt: string | null;
+};
+
 type FleetDevice = {
   id: string | number;
   name?: string | null;
   nickname?: string | null;
-  carPlate?: string | null;
-  carModel?: string | null;
+  imei?: string | null;
   status?: number | null;
+  onlineStatus?: number | string | null;
   lastFixTime?: string | null;
   lastUpdate?: string | null;
-  isActive?: boolean | null;
 };
 
 type DeviceList = {
@@ -27,15 +33,13 @@ type DeviceList = {
 };
 
 const STATUS: Record<number, { label: string; tone: string }> = {
-  0: { label: "نامشخص", tone: "unknown" },
-  1: { label: "خاموش", tone: "off" },
-  2: { label: "روشن · متوقف", tone: "idle" },
+  1: { label: "موتور خاموش", tone: "off" },
   3: { label: "در حال حرکت", tone: "moving" },
   4: { label: "قطع ارتباط", tone: "disconnected" }
 };
 
 function formatDate(value?: string | null) {
-  if (!value) return "نامشخص";
+  if (!value) return "هنوز ثبت نشده";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "نامشخص";
   return new Intl.DateTimeFormat("fa-IR", {
@@ -53,6 +57,9 @@ export default function HomePage() {
   const [message, setMessage] = useState("");
   const [fleet, setFleet] = useState<DeviceList | null>(null);
   const [showConnectForm, setShowConnectForm] = useState(false);
+  const [apiKeyInfo, setApiKeyInfo] = useState<ApiKeyInfo | null>(null);
+  const [apiKeyLoading, setApiKeyLoading] = useState(false);
+  const [newApiKey, setNewApiKey] = useState("");
 
   const loadSession = useCallback(async () => {
     try {
@@ -66,9 +73,34 @@ export default function HomePage() {
     }
   }, []);
 
+  const loadApiKeyInfo = useCallback(async () => {
+    setApiKeyLoading(true);
+    try {
+      const response = await fetch("/api/mcp-keys", { cache: "no-store" });
+      if (!response.ok) {
+        setApiKeyInfo(null);
+        return;
+      }
+      setApiKeyInfo((await response.json()) as ApiKeyInfo);
+    } catch {
+      setApiKeyInfo(null);
+    } finally {
+      setApiKeyLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadSession();
   }, [loadSession]);
+
+  useEffect(() => {
+    if (session?.authenticated) {
+      void loadApiKeyInfo();
+    } else {
+      setApiKeyInfo(null);
+      setNewApiKey("");
+    }
+  }, [session?.authenticated, loadApiKeyInfo]);
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -117,6 +149,7 @@ export default function HomePage() {
       setSession({ authenticated: false });
       setFleet(null);
       setIdentifier("");
+      setNewApiKey("");
       setMessage("اتصال و اطلاعات ذخیره‌شده حذف شد.");
     } finally {
       setSubmitting(false);
@@ -131,6 +164,7 @@ export default function HomePage() {
       setSession({ authenticated: false });
       setFleet(null);
       setIdentifier("");
+      setNewApiKey("");
       setMessage("از پنل خارج شدید.");
     } finally {
       setSubmitting(false);
@@ -168,12 +202,81 @@ export default function HomePage() {
     }
   }
 
+  async function handleCreateApiKey() {
+    if (apiKeyInfo?.hasApiKey) {
+      const confirmed = window.confirm(
+        "با ساخت کلید جدید، کلید قبلی فوراً غیرفعال می‌شود. ادامه می‌دهید؟"
+      );
+      if (!confirmed) return;
+    }
+
+    setSubmitting(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/mcp-keys", { method: "POST" });
+      const data = await response.json() as ApiKeyInfo & { apiKey?: string; error?: string };
+      if (!response.ok || !data.apiKey) {
+        setMessage(data.error ?? "ساخت کلید MCP ناموفق بود.");
+        return;
+      }
+
+      setNewApiKey(data.apiKey);
+      setApiKeyInfo({
+        hasApiKey: data.hasApiKey,
+        prefix: data.prefix,
+        createdAt: data.createdAt,
+        lastUsedAt: data.lastUsedAt
+      });
+      setMessage("کلید اتصال ساخته شد. آن را همین حالا کپی و در تنظیمات پلاگین وارد کنید.");
+    } catch {
+      setMessage("ساخت کلید MCP ناموفق بود.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleRevokeApiKey() {
+    const confirmed = window.confirm("کلید MCP غیرفعال شود؟ اتصال پلاگین تا ساخت کلید جدید کار نخواهد کرد.");
+    if (!confirmed) return;
+
+    setSubmitting(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/mcp-keys", { method: "DELETE" });
+      const data = await response.json() as { error?: string };
+      if (!response.ok) {
+        setMessage(data.error ?? "لغو کلید ناموفق بود.");
+        return;
+      }
+      setApiKeyInfo({ hasApiKey: false, prefix: null, createdAt: null, lastUsedAt: null });
+      setNewApiKey("");
+      setMessage("کلید MCP غیرفعال شد.");
+    } catch {
+      setMessage("لغو کلید ناموفق بود.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function copyApiKey() {
+    if (!newApiKey) return;
+    try {
+      await navigator.clipboard.writeText(newApiKey);
+      setMessage("کلید اتصال کپی شد.");
+    } catch {
+      setMessage("کپی خودکار در دسترس نیست؛ کلید را از کادر انتخاب و کپی کنید.");
+    }
+  }
+
   const connected = Boolean(session?.authenticated);
   const counts = fleet?.devices.reduce((acc, device) => {
     const status = typeof device.status === "number" ? device.status : 0;
     acc[status] = (acc[status] ?? 0) + 1;
     return acc;
   }, {} as Record<number, number>) ?? {};
+  const otherCount = fleet
+    ? Math.max(0, fleet.devices.length - (counts[1] ?? 0) - (counts[3] ?? 0) - (counts[4] ?? 0))
+    : 0;
 
   if (loading) {
     return (
@@ -198,10 +301,10 @@ export default function HomePage() {
 
       <section className="hero">
         <div className="eyebrow">مدیریت هوشمند ناوگان</div>
-        <h1>همه‌چیز از یک اتصال شروع می‌شود.</h1>
+        <h1>ناوگان شما؛ همیشه در دسترس دستیار هوشمند.</h1>
         <p>
-          حساب OnTime2 خود را متصل کنید تا دستیار هوشمند بتواند اطلاعات ناوگان شما
-          را با دسترسی اختصاصی و امن دریافت کند.
+          حساب OnTime2 را متصل کنید تا وضعیت دستگاه‌ها و آخرین موقعیت ثبت‌شده
+          از طریق یک اتصال اختصاصی و امن در دسترس دستیارهای هوشمند قرار بگیرد.
         </p>
       </section>
 
@@ -231,10 +334,56 @@ export default function HomePage() {
               <span className="lock-icon">⌑</span>
               <span>
                 اطلاعات ورود و توکن شما به‌صورت رمزنگاری‌شده روی سرور نگهداری
-                می‌شوند. پیش از درخواست بعدی، توکن منقضی‌شده به‌صورت خودکار
+                می‌شوند. توکن منقضی‌شده پیش از درخواست بعدی به‌صورت خودکار
                 با ورود مجدد جایگزین می‌شود.
               </span>
             </div>
+
+            <section className="mcp-card">
+              <div className="mcp-card-heading">
+                <div>
+                  <div className="section-kicker">اتصال هوش مصنوعی</div>
+                  <h3>کلید اختصاصی MCP</h3>
+                  <p>برای اتصال پلاگین Fleet Intelligence به ChatGPT یا سایر کلاینت‌های MCP.</p>
+                </div>
+                <span className={apiKeyInfo?.hasApiKey ? "mcp-state mcp-state-on" : "mcp-state"}>
+                  {apiKeyLoading ? "در حال بررسی" : apiKeyInfo?.hasApiKey ? "فعال" : "ساخته نشده"}
+                </span>
+              </div>
+
+              {apiKeyInfo?.hasApiKey && !newApiKey && (
+                <div className="mcp-meta">
+                  <div><span>شناسه کلید</span><strong dir="ltr">{apiKeyInfo.prefix}</strong></div>
+                  <div><span>آخرین استفاده</span><strong>{formatDate(apiKeyInfo.lastUsedAt)}</strong></div>
+                </div>
+              )}
+
+              {newApiKey && (
+                <div className="mcp-secret">
+                  <label htmlFor="mcp-api-key">کلید خصوصی اتصال — فقط همین یک‌بار نمایش داده می‌شود</label>
+                  <input id="mcp-api-key" value={newApiKey} readOnly dir="ltr" spellCheck={false} />
+                  <button className="button button-primary button-wide" onClick={copyApiKey} type="button">
+                    کپی کلید اتصال
+                  </button>
+                  <p>این کلید را در تنظیمات اتصال پلاگین وارد کنید؛ آن را در چت یا مخزن GitHub نفرستید.</p>
+                </div>
+              )}
+
+              <div className="mcp-actions">
+                <button className="button button-primary" onClick={handleCreateApiKey} disabled={submitting || apiKeyLoading}>
+                  {apiKeyInfo?.hasApiKey ? "تعویض کلید اتصال" : "ساخت کلید اتصال"}
+                </button>
+                {apiKeyInfo?.hasApiKey && (
+                  <button className="button button-danger" onClick={handleRevokeApiKey} disabled={submitting}>
+                    لغو کلید
+                  </button>
+                )}
+              </div>
+              <div className="mcp-endpoint">
+                <span>آدرس سرور MCP</span>
+                <code dir="ltr">https://fleet-intelligence-kt08.onrender.com/api/mcp</code>
+              </div>
+            </section>
 
             <div className="action-row">
               <button className="button button-primary" onClick={loadDevices} disabled={submitting}>
@@ -270,17 +419,17 @@ export default function HomePage() {
                     <strong>{(counts[3] ?? 0).toLocaleString("fa-IR")}</strong>
                     <span>در حال حرکت</span>
                   </div>
-                  <div className="fleet-stat idle">
-                    <strong>{(counts[2] ?? 0).toLocaleString("fa-IR")}</strong>
-                    <span>روشن و متوقف</span>
-                  </div>
                   <div className="fleet-stat off">
                     <strong>{(counts[1] ?? 0).toLocaleString("fa-IR")}</strong>
-                    <span>خاموش</span>
+                    <span>موتور خاموش</span>
                   </div>
                   <div className="fleet-stat disconnected">
                     <strong>{(counts[4] ?? 0).toLocaleString("fa-IR")}</strong>
                     <span>قطع ارتباط</span>
+                  </div>
+                  <div className="fleet-stat">
+                    <strong>{otherCount.toLocaleString("fa-IR")}</strong>
+                    <span>سایر وضعیت‌ها</span>
                   </div>
                 </div>
 
@@ -291,7 +440,8 @@ export default function HomePage() {
 
                 <div className="device-list">
                   {fleet.devices.map((device) => {
-                    const status = STATUS[typeof device.status === "number" ? device.status : 0];
+                    const status = STATUS[typeof device.status === "number" ? device.status : 0]
+                      ?? { label: "وضعیت نامشخص", tone: "unknown" };
                     const label = device.nickname || device.name || `دستگاه ${device.id}`;
                     return (
                       <article className="device-card" key={String(device.id)}>
@@ -299,15 +449,12 @@ export default function HomePage() {
                           <div className="device-icon">⌁</div>
                           <div className="device-copy">
                             <strong>{label}</strong>
-                            <span>
-                              {[device.carModel, device.carPlate].filter(Boolean).join(" · ") || "مشخصات خودرو ثبت نشده"}
-                            </span>
+                            <span>{device.imei ? `IMEI: ${device.imei}` : `شناسه: ${device.id}`}</span>
                           </div>
                           <span className={`device-pill ${status.tone}`}>{status.label}</span>
                         </div>
                         <div className="device-meta">
-                          <span>آخرین به‌روزرسانی: {formatDate(device.lastFixTime || device.lastUpdate)}</span>
-                          {device.isActive === false && <span className="inactive-label">غیرفعال</span>}
+                          <span>آخرین Fix: {formatDate(device.lastFixTime || device.lastUpdate)}</span>
                         </div>
                       </article>
                     );
