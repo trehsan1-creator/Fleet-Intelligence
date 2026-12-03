@@ -23,6 +23,7 @@ type DevicePage = {
 
 const STATUS_LABELS: Record<number, { name: string; labelFa: string }> = {
   1: { name: "EngineOff", labelFa: "موتور خاموش" },
+  2: { name: "EngineOnStopped", labelFa: "موتور روشن، خودرو متوقف" },
   3: { name: "EngineOnMoving", labelFa: "در حال حرکت" },
   4: { name: "Disconnected", labelFa: "قطع ارتباط" }
 };
@@ -167,12 +168,19 @@ export function createFleetMcpServer(accountId: string) {
     async () => {
       try {
         const fleet = await fetchAllDevices(accountId);
-        const counts = { moving: 0, engineOff: 0, disconnected: 0, other: 0 };
+        const counts = {
+          moving: 0,
+          engineOnStopped: 0,
+          engineOff: 0,
+          disconnected: 0,
+          other: 0
+        };
 
         for (const device of fleet.devices) {
           const code = statusCode(device.status);
-          if (code === 3) counts.moving += 1;
-          else if (code === 1) counts.engineOff += 1;
+          if (code === 1) counts.engineOff += 1;
+          else if (code === 2) counts.engineOnStopped += 1;
+          else if (code === 3) counts.moving += 1;
           else if (code === 4) counts.disconnected += 1;
           else counts.other += 1;
         }
@@ -184,6 +192,7 @@ export function createFleetMcpServer(accountId: string) {
           statusCounts: counts,
           statusDefinitions: {
             1: "EngineOff / موتور خاموش",
+            2: "EngineOnStopped / موتور روشن، خودرو متوقف",
             3: "EngineOnMoving / در حال حرکت",
             4: "Disconnected / قطع ارتباط"
           },
@@ -299,6 +308,12 @@ export function createFleetMcpServer(accountId: string) {
   );
 
   const statusTools = [
+    {
+      name: "get_engine_on_stopped_devices",
+      title: "Get engine-on stopped devices",
+      description: "دستگاه‌هایی را که وضعیت EngineOnStopped با کد 2 دارند برمی‌گرداند؛ موتور روشن است اما حرکت ثبت نشده است.",
+      code: 2
+    },
     {
       name: "get_moving_devices",
       title: "Get moving devices",
