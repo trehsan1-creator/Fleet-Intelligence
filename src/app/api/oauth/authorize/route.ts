@@ -12,7 +12,7 @@ import { hasAllowedOrigin } from "@/lib/origin";
 
 export const runtime = "nodejs";
 
-const safeState = (value: string) => value.length <= 512 && /^[A-Za-z0-9._~-]+$/.test(value);
+const safeState = (value: string) => value.length > 0 && value.length <= 2048 && !/[\u0000-\u001F\u007F]/.test(value);
 
 export async function POST(request: NextRequest) {
   if (!hasAllowedOrigin(request)) {
