@@ -33,3 +33,11 @@ model AppSession {
   @@index([accountId])
   @@index([expiresAt])
 }
+
+model LoginThrottle {
+  key             String   @id
+  failures        Int      @default(0)
+  windowStartedAt DateTime @default(now())
+  blockedUntil    DateTime?
+  updatedAt       DateTime @updatedAt
+}
