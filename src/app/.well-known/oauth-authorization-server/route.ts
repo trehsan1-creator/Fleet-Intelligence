@@ -8,10 +8,10 @@ export async function GET() {
   const issuer = oauthBaseUrl();
   return NextResponse.json({
     issuer,
-    authorization_endpoint: \`\${issuer}/oauth/authorize\`,
-    token_endpoint: \`\${issuer}/oauth/token\`,
-    registration_endpoint: \`\${issuer}/oauth/register\`,
-    revocation_endpoint: \`\${issuer}/oauth/revoke\`,
+    authorization_endpoint: `${issuer}/oauth/authorize`,
+    token_endpoint: `${issuer}/oauth/token`,
+    registration_endpoint: `${issuer}/oauth/register`,
+    revocation_endpoint: `${issuer}/oauth/revoke`,
     response_types_supported: ["code"],
     response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
