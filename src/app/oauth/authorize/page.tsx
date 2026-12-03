@@ -35,7 +35,7 @@ export default async function OAuthAuthorizePage({
     oauthClientAllowsRedirect(client, redirectUri) &&
     responseType === "code" &&
     resource === mcpResourceUri() &&
-    /^[A-Za-z0-9._~-]{1,512}$/.test(state) &&
+    state.length > 0 && state.length <= 2048 && !/[\u0000-\u001F\u007F]/.test(state) &&
     /^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge) &&
     challengeMethod === "S256" &&
     scope.split(/\s+/).includes("fleet.read")
