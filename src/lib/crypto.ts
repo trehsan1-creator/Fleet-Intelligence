@@ -61,6 +61,14 @@ export function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+export function hashApiKey(apiKey: string): string {
+  return createHash("sha256").update(apiKey, "utf8").digest("hex");
+}
+
+export function newMcpApiKey(): string {
+  return `fi_live_${randomBytes(32).toString("base64url")}`;
+}
+
 export function hashIdentifier(identifier: string): string {
   const key = createHmac("sha256", encryptionKey())
     .update("fleet-intelligence:identifier-index:v1")
