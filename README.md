@@ -1,48 +1,83 @@
 # Fleet Intelligence
 
-A multi-user fleet intelligence platform for OnTime2 / Radyab Arena, with a Persian RTL connection panel and an MCP interface planned as the next phase.
+A Persian-first, multi-user fleet intelligence platform for OnTime2 / Radyab Arena. It connects a user's OnTime2 account, securely stores the account credentials, and exposes read-only fleet data through a private, per-account MCP connection.
 
 ## Current implementation
 
-- Persian RTL login panel for an OnTime2 email address or mobile number.
+- Persian RTL account connection panel for an OnTime2 email address or mobile number.
 - OnTime2 sign-in via `POST /v1/Auth/SignIn`.
-- Encrypted storage for the OnTime2 identifier, password, and access token.
-- AES-256-GCM encryption with a 32-byte key supplied only through the host's secret environment variables.
-- Opaque random session cookies marked HttpOnly, SameSite=Lax, and Secure in production; only session-token hashes are stored in PostgreSQL.
+- AES-256-GCM encrypted storage for the OnTime2 identifier, password, and access token.
+- HttpOnly browser sessions; only session-token hashes are stored in PostgreSQL.
 - Login attempt throttling.
-- Per-account access-token handling: read JWT `exp` when present, renew shortly before expiry, and re-authenticate on upstream HTTP 401 before retrying the original request once.
-- A first authenticated devices endpoint at `GET /api/fleet/devices`.
-- Prisma schema and initial PostgreSQL migration.
-- GitHub Actions CI workflow for schema validation, type checking, and build.
+- Per-account access-token renewal: renew shortly before a JWT `exp` when present; otherwise re-authenticate on upstream HTTP 401 and retry once.
+- Authenticated device list at `GET /api/fleet/devices`.
+- Per-account MCP API key creation, rotation, metadata, and revocation.
+- API keys are generated with cryptographic randomness; only SHA-256 hashes and short display prefixes are stored. The raw key is returned once.
+- Stateless Streamable HTTP MCP endpoint at `POST /api/mcp`, authenticated with `Authorization: Bearer fi_live_...`.
+- Read-only MCP tools:
+  - `get_fleet_overview`
+  - `list_devices`
+  - `search_devices`
+  - `get_device_status`
+  - `get_device_location`
+  - `get_moving_devices`
+  - `get_engine_off_devices`
+  - `get_disconnected_devices`
+  - `get_devices_needing_attention`
+- A `fleet-operations-briefing` prompt for a Persian operational summary.
+- Prisma schema and PostgreSQL migrations.
+- GitHub Actions CI for schema validation, type checking, and build.
 
-## Verified OnTime2 integration facts
+## Verified OnTime2 API facts
 
-These were verified in the earlier API integration session:
+The integration has been manually verified against the upstream service:
 
 - API base URL: `https://api.radyabarena.ir`
-- Sign-in: `POST /v1/Auth/SignIn`
-- Successful response includes `tokens.accessToken`.
-- Login body uses `password`, `useOTP: false`, and either `email` or `phoneNumber`.
+- Sign-in: `POST /v1/Auth/SignIn`; successful response includes `tokens.accessToken`.
+- Device list: `GET /v1/Devices?pageNumber=1&pageSize=10`; HTTP 200, total count 19 in the verification session.
+- Device list fields confirmed: `id`, `name`, `nickname`, `imei`, `lastFixTime`, `lastUpdate`, `status`, and `onlineStatus`.
+- Device dashboard: `GET /v1/Dashboards/Device/{deviceId}`; HTTP 200 with `deviceDetail` and `lastPosition`.
+- Position fields observed include `fixTime`, `valid`, `outdated`, and `speed`. The MCP tool returns the upstream `lastPosition` object without guessing coordinate field names.
 - Authenticated API requests use `Authorization: Bearer <accessToken>` and `Accept-Language: fa-IR`.
-- `GET /v1/Devices?pageNumber=1&pageSize=10` returned HTTP 200.
 
-## Token renewal behavior
+### Confirmed status values
 
-Refresh-token support and the exact expiry behavior of the upstream API have not yet been verified. The implementation therefore does not invent a refresh endpoint:
+Only these numeric status values have been confirmed in the API verification session:
 
-1. If the access token is a JWT with an `exp` claim, renew it 60 seconds before that time.
-2. If no expiry claim is available, keep using the token until OnTime2 returns HTTP 401.
-3. On HTTP 401, sign in again using the encrypted saved credentials, store the new access token encrypted, and retry the original request once.
-4. If re-authentication fails (for example, the user changed their OnTime2 password), the user must reconnect from the panel with the new password.
+| Code | Upstream status | Persian label |
+| --- | --- | --- |
+| 1 | EngineOff | موتور خاموش |
+| 3 | EngineOnMoving | در حال حرکت |
+| 4 | Disconnected | قطع ارتباط |
 
-Renewal is request-driven: an idle account is re-authenticated before its next API request, not by continuously polling OnTime2 in the background.
+Other values are treated as unknown until verified. Do not infer their meaning from the numeric code.
+
+## MCP connection setup
+
+1. Sign in to the Fleet Intelligence web panel and connect an OnTime2 account.
+2. In the **کلید اختصاصی MCP** section, create an API key.
+3. Copy the key immediately. The raw key is displayed only once; it is never stored in plaintext.
+4. Connect the private Fleet Intelligence plugin using the Streamable HTTP endpoint:
+   `https://fleet-intelligence-kt08.onrender.com/api/mcp`
+5. Use the generated API key as the Bearer credential in the plugin's connection settings.
+
+Rotating a key invalidates the previous key. Revoking the key disables MCP access but does not disconnect the OnTime2 browser account. Disconnecting the OnTime2 account removes the linked account and its MCP key.
+
+## MCP data isolation and behavior
+
+- Each request is authenticated against one account's API-key hash.
+- The MCP server is constructed for that account only; every upstream request uses that account's encrypted credentials and access token.
+- MCP tools are read-only. No vehicle configuration, commands, immobilization, or remote actions are exposed.
+- Device-list calls are paginated; summary and status filters fetch up to 1,000 records.
+- Location lookup uses only the verified device dashboard endpoint and returns its actual `lastPosition` payload.
+- Stale-fix analysis uses the supplied `lastFixTime` and a user-selected threshold; it does not claim that a device is offline unless the upstream status says so.
 
 ## Security requirements
 
 - Never collect OnTime2 passwords in ChatGPT messages, source files, GitHub issues, or logs.
-- Encrypt reversible credentials and upstream tokens with AES-256-GCM. Hashing is not sufficient because the service must be able to re-authenticate.
-- Keep the encryption key only in hosting-provider secret environment variables; never store it in PostgreSQL or Git.
-- Never return upstream access tokens or stored credentials to browser code.
+- Keep the encryption key only in Render secret environment variables; never store it in PostgreSQL or Git.
+- Never return upstream access tokens, stored credentials, or raw API keys after their one-time creation response.
+- Store only a cryptographic hash of each MCP API key.
 - Enforce per-account isolation in every API and MCP tool.
 - Redact Authorization headers, passwords, and token response bodies from logs.
 - Keep sign-in rate limiting enabled.
@@ -53,7 +88,8 @@ Renewal is request-driven: an idle account is re-authenticated before its next A
 - Next.js App Router + TypeScript
 - PostgreSQL + Prisma
 - Render Web Service + Render PostgreSQL
-- MCP Streamable HTTP endpoint (next implementation phase)
+- MCP TypeScript SDK v2 + Streamable HTTP
+- Zod v4
 
 ## Local development
 
