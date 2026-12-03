@@ -11,8 +11,7 @@ const unauthorized = () => new Response(
     status: 401,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
-      "Cache-Control": "no-store",
-      "WWW-Authenticate": 'Bearer realm="Fleet Intelligence MCP"'
+      "Cache-Control": "no-store"
     }
   }
 );
