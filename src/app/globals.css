@@ -228,6 +228,8 @@ button, input { font: inherit; }
 }
 .button-quiet { color: #65748b; background: #f2f5f9; }
 .button-quiet:hover:not(:disabled) { background: #e9eef5; }
+.button-danger { color: #a64b4b; background: #fff0ef; }
+.button-danger:hover:not(:disabled) { background: #ffe4e1; }
 .button-wide { width: 100%; }
 .button-wide + .button-wide { margin-top: 9px; }
 
