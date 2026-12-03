@@ -20,6 +20,7 @@ A Persian-first, multi-user fleet intelligence platform for OnTime2 / Radyab Are
   - `search_devices`
   - `get_device_status`
   - `get_device_location`
+  - `get_engine_on_stopped_devices`
   - `get_moving_devices`
   - `get_engine_off_devices`
   - `get_disconnected_devices`
@@ -47,10 +48,11 @@ Only these numeric status values have been confirmed in the API verification ses
 | Code | Upstream status | Persian label |
 | --- | --- | --- |
 | 1 | EngineOff | موتور خاموش |
+| 2 | EngineOnStopped | موتور روشن، خودرو متوقف |
 | 3 | EngineOnMoving | در حال حرکت |
 | 4 | Disconnected | قطع ارتباط |
 
-Other values are treated as unknown until verified. Do not infer their meaning from the numeric code.
+Code 2 is included based on the verified OnTime2 status mapping used during API testing. Other values are treated as unknown until verified. Do not infer their meaning from the numeric code.
 
 ## MCP connection setup
 
