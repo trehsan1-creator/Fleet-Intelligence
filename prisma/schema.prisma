@@ -1,0 +1,35 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model OnTime2Account {
+  id                    String       @id @default(cuid())
+  identifierHash        String       @unique
+  identifierCiphertext  String
+  passwordCiphertext    String
+  accessTokenCiphertext String?
+  accessTokenExpiresAt  DateTime?
+  lastAuthenticatedAt  DateTime?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  sessions              AppSession[]
+
+  @@index([updatedAt])
+}
+
+model AppSession {
+  id        String        @id @default(cuid())
+  accountId String
+  tokenHash String        @unique
+  expiresAt DateTime
+  createdAt DateTime      @default(now())
+  account   OnTime2Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId])
+  @@index([expiresAt])
+}
