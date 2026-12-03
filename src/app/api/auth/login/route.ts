@@ -4,7 +4,15 @@ import {
   connectOnTime2Account,
   createAppSession
 } from "@/lib/account-service";
-import { OnTime2Error } from "@/lib/ontime2";
+import { hashLoginAttempt } from "@/lib/crypto";
+import { OnTime2Error, normalizeIdentifier } from "@/lib/ontime2";
+import {
+  assertLoginAllowed,
+  clearLoginFailures,
+  LoginRateLimitError,
+  recordLoginFailure
+} from "@/lib/login-throttle";
+import { hasAllowedOrigin } from "@/lib/origin";
 import { SESSION_COOKIE_NAME } from "@/lib/session";
 
 export const runtime = "nodejs";
@@ -15,6 +23,10 @@ const loginSchema = z.object({
 });
 
 export async function POST(request: NextRequest) {
+  if (!hasAllowedOrigin(request)) {
+    return NextResponse.json({ error: "مبدأ درخواست مجاز نیست." }, { status: 403 });
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -30,11 +42,31 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const normalizedIdentifier = normalizeIdentifier(parsed.data.identifier);
+  const ipAddress = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const throttleKey = hashLoginAttempt(normalizedIdentifier, ipAddress);
+
+  try {
+    await assertLoginAllowed(throttleKey);
+  } catch (error) {
+    if (error instanceof LoginRateLimitError) {
+      return NextResponse.json(
+        { error: "تلاش‌های ورود بیش از حد مجاز است. کمی بعد دوباره امتحان کنید." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(error.retryAfterSeconds) }
+        }
+      );
+    }
+    return NextResponse.json({ error: "بررسی امنیتی ورود ناموفق بود." }, { status: 500 });
+  }
+
   try {
     const account = await connectOnTime2Account(
-      parsed.data.identifier,
+      normalizedIdentifier,
       parsed.data.password
     );
+    await clearLoginFailures(throttleKey);
     const session = await createAppSession(account.id);
 
     const response = NextResponse.json({ ok: true });
@@ -50,8 +82,11 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error) {
     if (error instanceof OnTime2Error) {
-      const status = error.code === "INVALID_CREDENTIALS" ? 401 : 502;
-      return NextResponse.json({ error: error.message }, { status });
+      if (error.code === "INVALID_CREDENTIALS") {
+        await recordLoginFailure(throttleKey);
+        return NextResponse.json({ error: error.message }, { status: 401 });
+      }
+      return NextResponse.json({ error: error.message }, { status: 502 });
     }
 
     return NextResponse.json(
