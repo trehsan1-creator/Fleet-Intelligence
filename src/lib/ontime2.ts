@@ -15,7 +15,10 @@ export class OnTime2Error extends Error {
 }
 
 export function normalizeIdentifier(value: string): string {
-  const trimmed = value.trim();
+  const trimmed = value.trim()
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
+
   return trimmed.includes("@")
     ? trimmed.toLowerCase()
     : trimmed.replace(/[\s()-]/g, "");
