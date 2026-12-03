@@ -3,8 +3,10 @@ import { prisma } from "@/lib/db";
 import {
   decryptSecret,
   encryptSecret,
+  hashApiKey,
   hashIdentifier,
   hashSessionToken,
+  newMcpApiKey,
   newSessionToken
 } from "@/lib/crypto";
 import {
@@ -18,7 +20,7 @@ const TOKEN_EARLY_RENEWAL_MS = 60_000;
 const refreshInFlight = new Map<string, Promise<string>>();
 
 function tokenIsUsable(expiresAt: Date | null): boolean {
-  if (!expiresAt) return true; // Expiry is unknown; an upstream 401 triggers re-authentication.
+  if (!expiresAt) return true;
   return expiresAt.getTime() > Date.now() + TOKEN_EARLY_RENEWAL_MS;
 }
 
@@ -126,7 +128,6 @@ async function renewToken(accountId: string, rejectedToken?: string): Promise<st
   if (existing) return existing;
 
   const operation = (async () => {
-    // Another request may already have renewed this account's token.
     if (rejectedToken) {
       const current = await prisma.onTime2Account.findUnique({
         where: { id: accountId }
@@ -173,12 +174,85 @@ export async function requestOnTime2(
 
   if (firstResponse.status !== 401) return firstResponse;
 
-  // Re-authenticate once on 401, then retry the original request once only.
   const replacementToken = await renewToken(accountId, firstToken);
   return callOnTime2(replacementToken, path, init);
 }
 
 export async function disconnectOnTime2Account(accountId: string) {
-  // Cascading delete removes all browser sessions and encrypted credentials/tokens.
   await prisma.onTime2Account.delete({ where: { id: accountId } });
+}
+
+export async function getMcpApiKeyInfo(accountId: string) {
+  const account = await prisma.onTime2Account.findUnique({
+    where: { id: accountId },
+    select: {
+      apiKeyHash: true,
+      apiKeyPrefix: true,
+      apiKeyCreatedAt: true,
+      apiKeyLastUsedAt: true
+    }
+  });
+
+  if (!account) throw new Error("Connected OnTime2 account not found");
+
+  return {
+    hasApiKey: Boolean(account.apiKeyHash),
+    prefix: account.apiKeyPrefix,
+    createdAt: account.apiKeyCreatedAt?.toISOString() ?? null,
+    lastUsedAt: account.apiKeyLastUsedAt?.toISOString() ?? null
+  };
+}
+
+export async function rotateMcpApiKey(accountId: string) {
+  const apiKey = newMcpApiKey();
+  const createdAt = new Date();
+  const prefix = apiKey.slice(0, 16);
+
+  await prisma.onTime2Account.update({
+    where: { id: accountId },
+    data: {
+      apiKeyHash: hashApiKey(apiKey),
+      apiKeyPrefix: prefix,
+      apiKeyCreatedAt: createdAt,
+      apiKeyLastUsedAt: null
+    }
+  });
+
+  return {
+    apiKey,
+    hasApiKey: true,
+    prefix,
+    createdAt: createdAt.toISOString(),
+    lastUsedAt: null
+  };
+}
+
+export async function revokeMcpApiKey(accountId: string) {
+  await prisma.onTime2Account.update({
+    where: { id: accountId },
+    data: {
+      apiKeyHash: null,
+      apiKeyPrefix: null,
+      apiKeyCreatedAt: null,
+      apiKeyLastUsedAt: null
+    }
+  });
+}
+
+export async function resolveMcpApiKey(apiKey: string) {
+  if (!apiKey.startsWith("fi_live_") || apiKey.length > 128) return null;
+
+  const account = await prisma.onTime2Account.findUnique({
+    where: { apiKeyHash: hashApiKey(apiKey) },
+    select: { id: true }
+  });
+
+  if (!account) return null;
+
+  await prisma.onTime2Account.update({
+    where: { id: account.id },
+    data: { apiKeyLastUsedAt: new Date() }
+  }).catch(() => undefined);
+
+  return { accountId: account.id };
 }
