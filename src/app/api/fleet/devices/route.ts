@@ -13,7 +13,7 @@ export async function GET() {
   try {
     const upstream = await requestOnTime2(
       session.accountId,
-      "/v1/Devices?pageNumber=1&pageSize=50"
+      "/v1/Devices?pageNumber=1&pageSize=10"
     );
     const body = await upstream.text();
 
