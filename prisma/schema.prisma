@@ -14,7 +14,11 @@ model OnTime2Account {
   passwordCiphertext    String
   accessTokenCiphertext String?
   accessTokenExpiresAt  DateTime?
-  lastAuthenticatedAt  DateTime?
+  lastAuthenticatedAt   DateTime?
+  apiKeyHash            String?      @unique
+  apiKeyPrefix          String?
+  apiKeyCreatedAt       DateTime?
+  apiKeyLastUsedAt      DateTime?
   createdAt             DateTime     @default(now())
   updatedAt             DateTime     @updatedAt
   sessions              AppSession[]
@@ -23,11 +27,11 @@ model OnTime2Account {
 }
 
 model AppSession {
-  id        String        @id @default(cuid())
+  id        String         @id @default(cuid())
   accountId String
-  tokenHash String        @unique
+  tokenHash String         @unique
   expiresAt DateTime
-  createdAt DateTime      @default(now())
+  createdAt DateTime       @default(now())
   account   OnTime2Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@index([accountId])
