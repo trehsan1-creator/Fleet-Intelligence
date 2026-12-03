@@ -1,0 +1,411 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import * as z from "zod/v4";
+import { requestOnTime2 } from "@/lib/account-service";
+
+type JsonObject = Record<string, unknown>;
+type DeviceRecord = JsonObject & {
+  id?: string | number;
+  name?: string | null;
+  nickname?: string | null;
+  imei?: string | null;
+  lastFixTime?: string | null;
+  lastUpdate?: string | null;
+  status?: number | string | null;
+  onlineStatus?: number | string | null;
+};
+
+type DevicePage = {
+  count: number;
+  pageNumber: number;
+  pageSize: number;
+  devices: DeviceRecord[];
+};
+
+const STATUS_LABELS: Record<number, { name: string; labelFa: string }> = {
+  1: { name: "EngineOff", labelFa: "موتور خاموش" },
+  3: { name: "EngineOnMoving", labelFa: "در حال حرکت" },
+  4: { name: "Disconnected", labelFa: "قطع ارتباط" }
+};
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function statusCode(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
+  return null;
+}
+
+function statusInfo(value: unknown) {
+  const code = statusCode(value);
+  const known = code === null ? undefined : STATUS_LABELS[code];
+  return {
+    code: value ?? null,
+    name: known?.name ?? "Unknown",
+    labelFa: known?.labelFa ?? "وضعیت نامشخص"
+  };
+}
+
+function normalizeDevice(device: DeviceRecord) {
+  const state = statusInfo(device.status);
+  return {
+    id: device.id ?? null,
+    name: device.name ?? null,
+    nickname: device.nickname ?? null,
+    imei: device.imei ?? null,
+    lastFixTime: device.lastFixTime ?? null,
+    lastUpdate: device.lastUpdate ?? null,
+    status: state,
+    onlineStatus: device.onlineStatus ?? null
+  };
+}
+
+function jsonResult(value: JsonObject) {
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
+    structuredContent: value
+  };
+}
+
+function errorResult(error: unknown) {
+  const message = error instanceof Error
+    ? error.message
+    : "در اجرای درخواست ناوگان خطای غیرمنتظره رخ داد.";
+  return {
+    content: [{ type: "text" as const, text: message }],
+    isError: true
+  };
+}
+
+async function fetchDevicePage(
+  accountId: string,
+  pageNumber = 1,
+  pageSize = 100
+): Promise<DevicePage> {
+  const safePage = Math.max(1, Math.min(1000, Math.floor(pageNumber)));
+  const safeSize = Math.max(1, Math.min(100, Math.floor(pageSize)));
+  const response = await requestOnTime2(
+    accountId,
+    `/v1/Devices?pageNumber=${safePage}&pageSize=${safeSize}`
+  );
+
+  const payload = await response.json().catch(() => null) as JsonObject | null;
+  if (!response.ok) {
+    throw new Error(`OnTime2 فهرست دستگاه‌ها را برنگرداند (HTTP ${response.status}).`);
+  }
+
+  const rows = Array.isArray(payload?.devices)
+    ? payload.devices.filter(isObject) as DeviceRecord[]
+    : [];
+  const count = typeof payload?.count === "number"
+    ? payload.count
+    : rows.length;
+
+  return {
+    count,
+    pageNumber: safePage,
+    pageSize: safeSize,
+    devices: rows
+  };
+}
+
+async function fetchAllDevices(accountId: string) {
+  const first = await fetchDevicePage(accountId, 1, 100);
+  const devices = [...first.devices];
+  const pages = Math.min(10, Math.ceil(first.count / 100));
+
+  for (let page = 2; page <= pages; page += 1) {
+    const next = await fetchDevicePage(accountId, page, 100);
+    devices.push(...next.devices);
+    if (next.devices.length === 0) break;
+  }
+
+  return {
+    count: first.count,
+    fetchedCount: devices.length,
+    truncated: devices.length < first.count,
+    devices
+  };
+}
+
+async function fetchDeviceDashboard(accountId: string, deviceId: string) {
+  const response = await requestOnTime2(
+    accountId,
+    `/v1/Dashboards/Device/${encodeURIComponent(deviceId)}`
+  );
+  const payload = await response.json().catch(() => null) as JsonObject | null;
+
+  if (!response.ok) {
+    throw new Error(`دریافت داشبورد دستگاه از OnTime2 ناموفق بود (HTTP ${response.status}).`);
+  }
+
+  return {
+    deviceId,
+    deviceDetail: payload?.deviceDetail ?? null,
+    lastPosition: payload?.lastPosition ?? null
+  };
+}
+
+function displayName(device: DeviceRecord) {
+  return device.nickname || device.name || String(device.id ?? "بدون شناسه");
+}
+
+export function createFleetMcpServer(accountId: string) {
+  const server = new McpServer({
+    name: "fleet-intelligence",
+    version: "1.0.0"
+  });
+
+  server.registerTool(
+    "get_fleet_overview",
+    {
+      title: "Fleet overview",
+      description: "گزارش زنده و خلاصه ناوگان متصل به حساب OnTime2 را می‌دهد؛ تعداد کل، تعداد دریافت‌شده و تفکیک وضعیت‌های تأییدشده را برمی‌گرداند.",
+      annotations: { readOnlyHint: true, openWorldHint: true }
+    },
+    async () => {
+      try {
+        const fleet = await fetchAllDevices(accountId);
+        const counts = { moving: 0, engineOff: 0, disconnected: 0, other: 0 };
+
+        for (const device of fleet.devices) {
+          const code = statusCode(device.status);
+          if (code === 3) counts.moving += 1;
+          else if (code === 1) counts.engineOff += 1;
+          else if (code === 4) counts.disconnected += 1;
+          else counts.other += 1;
+        }
+
+        return jsonResult({
+          totalDevices: fleet.count,
+          fetchedDevices: fleet.fetchedCount,
+          truncated: fleet.truncated,
+          statusCounts: counts,
+          statusDefinitions: {
+            1: "EngineOff / موتور خاموش",
+            3: "EngineOnMoving / در حال حرکت",
+            4: "Disconnected / قطع ارتباط"
+          },
+          devices: fleet.devices.map(normalizeDevice),
+          generatedAt: new Date().toISOString()
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "list_devices",
+    {
+      title: "List fleet devices",
+      description: "فهرست دستگاه‌های حساب متصل را با صفحه‌بندی برمی‌گرداند. هر ردیف شامل شناسه، نام، نام مستعار، IMEI، آخرین Fix و وضعیت است.",
+      inputSchema: z.object({
+        pageNumber: z.number().int().min(1).max(1000).optional(),
+        pageSize: z.number().int().min(1).max(100).optional()
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: true }
+    },
+    async ({ pageNumber, pageSize }) => {
+      try {
+        const page = await fetchDevicePage(accountId, pageNumber ?? 1, pageSize ?? 100);
+        return jsonResult({
+          count: page.count,
+          pageNumber: page.pageNumber,
+          pageSize: page.pageSize,
+          devices: page.devices.map(normalizeDevice)
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "search_devices",
+    {
+      title: "Search devices",
+      description: "جست‌وجوی دستگاه در ناوگان بر اساس شناسه، نام، نام مستعار یا IMEI؛ جست‌وجو روی فهرست واقعی OnTime2 انجام می‌شود.",
+      inputSchema: z.object({
+        query: z.string().trim().min(1).max(128),
+        limit: z.number().int().min(1).max(100).optional()
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: true }
+    },
+    async ({ query, limit }) => {
+      try {
+        const fleet = await fetchAllDevices(accountId);
+        const needle = query.toLocaleLowerCase();
+        const matches = fleet.devices.filter((device) =>
+          [device.id, device.name, device.nickname, device.imei]
+            .some((value) => String(value ?? "").toLocaleLowerCase().includes(needle))
+        );
+        return jsonResult({
+          query,
+          totalMatches: matches.length,
+          truncated: fleet.truncated,
+          devices: matches.slice(0, limit ?? 50).map(normalizeDevice)
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "get_device_status",
+    {
+      title: "Get device status",
+      description: "وضعیت فعلی یک دستگاه را از فهرست زنده OnTime2 پیدا می‌کند. شناسه دستگاه را وارد کنید.",
+      inputSchema: z.object({
+        deviceId: z.union([z.string().trim().min(1).max(128), z.number().int()])
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: true }
+    },
+    async ({ deviceId }) => {
+      try {
+        const fleet = await fetchAllDevices(accountId);
+        const device = fleet.devices.find((item) => String(item.id) === String(deviceId));
+        if (!device) return errorResult(new Error("دستگاهی با این شناسه در فهرست حساب پیدا نشد."));
+        return jsonResult({
+          device: normalizeDevice(device),
+          fleetCount: fleet.count,
+          fetchedCount: fleet.fetchedCount
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerTool(
+    "get_device_location",
+    {
+      title: "Get device last position",
+      description: "آخرین موقعیت و جزئیات داشبورد دستگاه را از endpoint تأییدشده OnTime2 دریافت می‌کند. خروجی lastPosition خام است و شامل فیلدهای واقعی API مانند زمان Fix، اعتبار موقعیت و سرعت خواهد بود؛ نام فیلد مختصات حدس زده نمی‌شود.",
+      inputSchema: z.object({
+        deviceId: z.union([z.string().trim().min(1).max(128), z.number().int()])
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: true }
+    },
+    async ({ deviceId }) => {
+      try {
+        return jsonResult(await fetchDeviceDashboard(accountId, String(deviceId)));
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  const statusTools = [
+    {
+      name: "get_moving_devices",
+      title: "Get moving devices",
+      description: "دستگاه‌هایی را که وضعیت تأییدشده EngineOnMoving با کد 3 دارند برمی‌گرداند.",
+      code: 3
+    },
+    {
+      name: "get_engine_off_devices",
+      title: "Get engine-off devices",
+      description: "دستگاه‌هایی را که وضعیت تأییدشده EngineOff با کد 1 دارند برمی‌گرداند.",
+      code: 1
+    },
+    {
+      name: "get_disconnected_devices",
+      title: "Get disconnected devices",
+      description: "دستگاه‌هایی را که وضعیت تأییدشده Disconnected با کد 4 دارند برمی‌گرداند.",
+      code: 4
+    }
+  ] as const;
+
+  for (const item of statusTools) {
+    server.registerTool(
+      item.name,
+      {
+        title: item.title,
+        description: item.description,
+        annotations: { readOnlyHint: true, openWorldHint: true }
+      },
+      async () => {
+        try {
+          const fleet = await fetchAllDevices(accountId);
+          const matches = fleet.devices.filter((device) => statusCode(device.status) === item.code);
+          return jsonResult({
+            status: STATUS_LABELS[item.code],
+            count: matches.length,
+            totalDevices: fleet.count,
+            devices: matches.map(normalizeDevice)
+          });
+        } catch (error) {
+          return errorResult(error);
+        }
+      }
+    );
+  }
+
+  server.registerTool(
+    "get_devices_needing_attention",
+    {
+      title: "Find devices needing attention",
+      description: "دستگاه‌های قطع‌ارتباط یا دارای آخرین Fix قدیمی را پیدا می‌کند. آستانه قدیمی بودن را بر حسب ساعت مشخص کنید؛ مقدار پیش‌فرض 24 ساعت است.",
+      inputSchema: z.object({
+        staleAfterHours: z.number().int().min(1).max(720).optional()
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: true }
+    },
+    async ({ staleAfterHours }) => {
+      try {
+        const thresholdHours = staleAfterHours ?? 24;
+        const fleet = await fetchAllDevices(accountId);
+        const now = Date.now();
+        const attention = fleet.devices.flatMap((device) => {
+          const reasons: string[] = [];
+          if (statusCode(device.status) === 4) reasons.push("disconnected");
+
+          if (!device.lastFixTime) {
+            reasons.push("missing_last_fix_time");
+          } else {
+            const fixTime = new Date(device.lastFixTime).getTime();
+            if (Number.isFinite(fixTime) && now - fixTime > thresholdHours * 60 * 60 * 1000) {
+              reasons.push("stale_last_fix");
+            }
+          }
+
+          return reasons.length
+            ? [{ device: normalizeDevice(device), displayName: displayName(device), reasons }]
+            : [];
+        });
+
+        return jsonResult({
+          thresholdHours,
+          count: attention.length,
+          totalDevices: fleet.count,
+          devices: attention,
+          generatedAt: new Date().toISOString()
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    }
+  );
+
+  server.registerPrompt(
+    "fleet-operations-briefing",
+    {
+      title: "Fleet operations briefing",
+      description: "یک گزارش مدیریتی کوتاه از وضعیت ناوگان تهیه می‌کند و موارد نیازمند پیگیری را برجسته می‌کند."
+    },
+    () => ({
+      messages: [{
+        role: "user",
+        content: {
+          type: "text",
+          text: "با استفاده از ابزارهای زنده Fleet Intelligence، ابتدا get_fleet_overview و get_devices_needing_attention را اجرا کن. سپس یک گزارش فارسی کوتاه و دقیق شامل وضعیت کلی، خودروهای در حال حرکت، قطع‌ارتباط‌ها، دستگاه‌های دارای Fix قدیمی و اقدامات پیشنهادی تهیه کن. هیچ داده‌ای را حدس نزن؛ اگر فیلدی در API موجود نیست صریحاً بگو."
+        }
+      }]
+    })
+  );
+
+  return server;
+}
