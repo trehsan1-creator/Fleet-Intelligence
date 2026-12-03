@@ -13,11 +13,12 @@ function encryptionKey(): Buffer {
     throw new Error("CREDENTIALS_ENCRYPTION_KEY is not configured");
   }
 
-  const key = Buffer.from(configured, "base64");
-  if (key.length !== 32) {
-    throw new Error("CREDENTIALS_ENCRYPTION_KEY must decode to exactly 32 bytes");
+  if (configured.length < 32) {
+    throw new Error("CREDENTIALS_ENCRYPTION_KEY must contain at least 32 characters of high-entropy secret material");
   }
-  return key;
+
+  // Derive a fixed-size AES key from a high-entropy Render-generated or manually supplied secret.
+  return createHash("sha256").update(configured, "utf8").digest();
 }
 
 export function encryptSecret(plaintext: string): string {
