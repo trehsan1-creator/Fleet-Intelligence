@@ -17,12 +17,13 @@ services:
         generateValue: true
       - key: DATABASE_URL
         fromDatabase:
-          name: fleet-intelligence-db
+          name: fleet-intelligence-test-db
           property: connectionString
 
 databases:
-  - name: fleet-intelligence-db
-    databaseName: fleet_intelligence
-    user: fleet_intelligence
+  - name: fleet-intelligence-test-db
+    databaseName: fleet_intelligence_test_db
+    user: fleet_intelligence_test_db_user
     plan: free
     region: frankfurt
+    postgresMajorVersion: 17
