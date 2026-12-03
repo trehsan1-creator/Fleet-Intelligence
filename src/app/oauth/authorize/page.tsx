@@ -64,7 +64,8 @@ export default async function OAuthAuthorizePage({
       code_challenge_method: challengeMethod,
       scope
     });
-    redirect(\`/?returnTo=\${encodeURIComponent(\`/oauth/authorize?\${query.toString()}\`)}\`);
+    const returnTo = "/oauth/authorize?" + query.toString();
+    redirect("/?returnTo=" + encodeURIComponent(returnTo));
   }
 
   return (
