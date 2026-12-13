@@ -25,6 +25,9 @@ A Persian-first, multi-user fleet intelligence platform for OnTime2 / Radyab Are
   - `get_engine_off_devices`
   - `get_disconnected_devices`
   - `get_devices_needing_attention`
+  - `get_device_route_history`
+  - `get_device_trip_history`
+  - `get_device_stop_history`
 - A `fleet-operations-briefing` prompt for a Persian operational summary.
 - Prisma schema and PostgreSQL migrations.
 - GitHub Actions CI for schema validation, type checking, and build.
@@ -53,6 +56,28 @@ Only these numeric status values have been confirmed in the API verification ses
 | 4 | Disconnected | قطع ارتباط |
 
 Code 2 is included based on the verified OnTime2 status mapping used during API testing. Other values are treated as unknown until verified. Do not infer their meaning from the numeric code.
+
+## Historical movement reports
+
+Based on the supplied OnTime2 OpenAPI 3.0.4 specification (live account verification pending):
+
+| MCP tool | OnTime2 GET endpoint | Required report permission |
+| --- | --- | --- |
+| get_device_route_history | /v1/Reports/Route | report:route |
+| get_device_trip_history | /v1/Reports/Trip | report:trip |
+| get_device_stop_history | /v1/Reports/Stop | report:stop |
+
+All accept a numeric device ID and timezone-aware ISO 8601 `from` and `to` timestamps. The route window is limited to 24 hours per call; trips and stops to 31 days. Use smaller windows for lengthy history. Results are ordered by timestamp and returned in bounded pages (default 100, maximum 500); `nextOffset` continues the same report. This is local output pagination, not upstream pagination. Counts and partial-result indicators are explicit. The upstream report is fetched again on each page; recent data may change between calls.
+
+Route history retains documented coordinates, fix time, speed, course, address, ignition, motion, power and adc1 when present. It requests JSON with long-distance filtering and zero-speed reduction disabled, and power included. No additional IO fields, event history or interpolated locations are invented. The route schema does not explicitly define speed units; preserve the raw value. Trip average speed is in knots, distance in meters, and trip/stop duration in milliseconds per the specification.
+
+Example arguments:
+
+```json
+{"deviceId":4,"from":"2026-12-03T00:00:00+03:30","to":"2026-12-04T00:00:00+03:30","limit":100}
+```
+
+All three tools use the existing account-bound authentication and are read-only. History availability depends on OnTime2 retention and report permissions. No new database migration is required.
 
 ## MCP connection setup
 
