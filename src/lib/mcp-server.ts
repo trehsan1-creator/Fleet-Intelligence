@@ -206,6 +206,73 @@ function displayName(device: DeviceRecord) {
   return device.nickname || device.name || String(device.id ?? "بدون شناسه");
 }
 
+
+const historyInput = {
+  deviceId: z.union([z.number().int().positive().max(2147483647), z.string().regex(/^[1-9][0-9]{0,9}$/)]),
+  from: z.string().datetime({ offset: true }).describe("Start, ISO 8601 with timezone"),
+  to: z.string().datetime({ offset: true }).describe("End, ISO 8601 with timezone"),
+  offset: z.number().int().min(0).max(1000000).optional().describe("Zero-based offset into returned report, not upstream API page"),
+  limit: z.number().int().min(1).max(500).optional().describe("Default 100; use nextOffset to continue.")
+};
+type HistoryInput = { deviceId: string | number; from: string; to: string; offset?: number; limit?: number };
+type ReportKind = "Route" | "Trip" | "Stop";
+const reportConfig = {
+  Route: { key: "positions", maxDays: 1, time: "fixTime",
+    fields: ["id", "fixTime", "latitude", "longitude", "speed", "course", "address", "attributes"] },
+  Trip: { key: "trips", maxDays: 31, time: "startTime",
+    fields: ["deviceId", "deviceName", "duration", "startTime", "endTime", "startLat", "startLon", "endLat", "endLon", "startAddress", "endAddress", "distance", "averageSpeed", "maxSpeed"] },
+  Stop: { key: "stops", maxDays: 31, time: "startTime",
+    fields: ["deviceId", "deviceName", "duration", "startTime", "endTime", "latitude", "longitude", "address"] }
+} as const;
+
+async function fetchHistoryReport(accountId: string, kind: ReportKind, input: HistoryInput) {
+  const config = reportConfig[kind];
+  const deviceId = Number(input.deviceId);
+  const fromMs = Date.parse(input.from), toMs = Date.parse(input.to);
+  if (!Number.isInteger(deviceId) || deviceId < 1 || deviceId > 2147483647) throw new Error("Invalid deviceId.");
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) throw new Error("Invalid date range; from must precede to.");
+  if (toMs - fromMs > config.maxDays * 86400000) throw new Error("Interval exceeds " + config.maxDays + " day(s); split into smaller time windows.");
+  const from = new Date(fromMs).toISOString(), to = new Date(toMs).toISOString();
+  const query = new URLSearchParams({ deviceId: String(deviceId), from, to, getExcel: "false" });
+  if (kind === "Route") {
+    query.set("filterLongDistances", "false");
+    query.set("reduceZeroSpeeds", "false");
+    query.set("includePower", "true");
+  }
+  // Existing authenticated account transport; OnTime2 enforces report permissions.
+  const response = await requestOnTime2(accountId, "/v1/Reports/" + kind + "?" + query.toString(), { headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error("OnTime2 " + kind + " report failed (HTTP " + response.status + "). Check device access, report permission and date range.");
+  const payload: unknown = await response.json().catch(() => null);
+  if (!isObject(payload) || typeof payload.count !== "number" || !Number.isInteger(payload.count) || payload.count < 0) throw new Error("Unexpected report response; no history inferred.");
+  const source = payload[config.key], count = payload.count;
+  if ((!Array.isArray(source) && !(source === null && count === 0)) || (Array.isArray(source) && !source.every(isObject))) throw new Error("Unexpected report records; no history inferred.");
+  const records = (Array.isArray(source) ? source : []) as JsonObject[];
+  if (records.some(row => row.deviceId != null && String(row.deviceId) !== String(deviceId))) throw new Error("Unexpected device identifier in report; data not returned.");
+  const sorted = [...records].sort((a,b) => {
+    const ta=Date.parse(String(a[config.time] ?? "")), tb=Date.parse(String(b[config.time] ?? ""));
+    return (Number.isFinite(ta) ? ta : Infinity) - (Number.isFinite(tb) ? tb : Infinity) || 0;
+  });
+  const offset=input.offset ?? 0, limit=input.limit ?? 100;
+  const page=sorted.slice(offset,offset+limit).map(row=>{
+    const safe: JsonObject={};
+    for (const key of config.fields) if (row[key] !== undefined) safe[key]=row[key];
+    if (kind === "Route" && isObject(safe.attributes)) {
+      const attributes=safe.attributes;
+      safe.attributes=Object.fromEntries(["ignition","motion","power","adc1"].filter(key=>key in attributes).map(key=>[key,attributes[key]]));
+    }
+    return safe;
+  });
+  const nextOffset=offset+page.length<sorted.length ? offset+page.length : null;
+  return { deviceId,from,to,source:"/v1/Reports/"+kind,
+    upstreamCount:count,availableRecords:sorted.length,countMismatch:count!==sorted.length,
+    returnedRecords:page.length,offset,limit,nextOffset,
+    truncated:offset>0||nextOffset!==null||count!==sorted.length,
+    units:kind==="Route"?{speed:"raw OnTime2 value; unit not specified in route schema",course:"raw OnTime2 value"}:kind==="Trip"?{duration:"milliseconds",distance:"meters",averageSpeed:"knots",maxSpeed:"raw OnTime2 value"}:{duration:"milliseconds",totalDuration:"milliseconds"},
+    ...(kind==="Stop"&&typeof payload.totalDuration==="number"?{totalDuration:payload.totalDuration}:{}),
+    [config.key]:page,generatedAt:new Date().toISOString()
+  };
+}
+
 export function createFleetMcpServer(accountId: string | null) {
   const server = new McpServer({
     name: "fleet-intelligence",
@@ -472,6 +539,23 @@ export function createFleetMcpServer(accountId: string | null) {
       }
     }
   );
+
+
+  const historyTools = [
+    { name:"get_device_route_history",kind:"Route",title:"Device GPS route history",description:"نقاط واقعی GPS در بازه حداکثر ۲۴ ساعت: مختصات، زمان Fix، سرعت خام، جهت، آدرس و وضعیت حرکت/سوئیچ/برق در صورت وجود. برای تکمیل نقاط از nextOffset استفاده کن و بازه طولانی را تقسیم کن." },
+    { name:"get_device_trip_history",kind:"Trip",title:"Device trip history",description:"سفرهای گزارش‌شده در بازه حداکثر ۳۱ روز: زمان شروع/پایان، مختصات و آدرس ابتدا/انتها، مسافت، مدت و سرعت. برای تکمیل گزارش از nextOffset استفاده کن." },
+    { name:"get_device_stop_history",kind:"Stop",title:"Device stop history",description:"توقف‌های گزارش‌شده در بازه حداکثر ۳۱ روز: زمان شروع/پایان، مدت، مختصات و آدرس. برای تکمیل گزارش از nextOffset استفاده کن." }
+  ] as const;
+  for (const tool of historyTools) {
+    server.registerTool(tool.name,{
+      title:tool.title,description:tool.description,inputSchema:z.object(historyInput),
+      _meta:protectedToolMeta,annotations:{readOnlyHint:true,openWorldHint:true}
+    },async (input)=>{
+      if (!accountId) return authenticationRequiredResult();
+      try { return jsonResult(await fetchHistoryReport(accountId,tool.kind,input)); }
+      catch(error) { return errorResult(error); }
+    });
+  }
 
   server.registerPrompt(
     "fleet-operations-briefing",
