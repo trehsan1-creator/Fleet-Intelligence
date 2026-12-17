@@ -18,6 +18,17 @@ import {
 const SESSION_DAYS = 30;
 const TOKEN_EARLY_RENEWAL_MS = 60_000;
 const refreshInFlight = new Map<string, Promise<string>>();
+// Identity comes only from the authenticated upstream login response, never from MCP input.
+const upstreamUserIds = new Map<string, {userId:number; expiresAt:number}>();
+function rememberUserId(accountId:string,userId:number|null) {
+  upstreamUserIds.delete(accountId);
+  if(userId===null)return;
+  if(upstreamUserIds.size>=256) {
+    const oldest=upstreamUserIds.keys().next().value;
+    if(oldest!==undefined)upstreamUserIds.delete(oldest);
+  }
+  upstreamUserIds.set(accountId,{userId,expiresAt:Date.now()+15*60*1000});
+}
 
 function tokenIsUsable(expiresAt: Date | null): boolean {
   if (!expiresAt) return true;
@@ -41,7 +52,7 @@ export async function connectOnTime2Account(identifierInput: string, password: s
   const auth = await signInToOnTime2(identifier, password);
   const identifierHash = hashIdentifier(identifier);
 
-  return prisma.onTime2Account.upsert({
+  const account = await prisma.onTime2Account.upsert({
     where: { identifierHash },
     create: {
       identifierHash,
@@ -59,6 +70,8 @@ export async function connectOnTime2Account(identifierInput: string, password: s
       lastAuthenticatedAt: new Date()
     }
   });
+  rememberUserId(account.id,auth.userId);
+  return account;
 }
 
 export async function createAppSession(accountId: string) {
@@ -120,6 +133,7 @@ async function loginAndSave(accountId: string): Promise<string> {
     }
   });
 
+  rememberUserId(accountId,auth.userId);
   return auth.accessToken;
 }
 
@@ -178,7 +192,18 @@ export async function requestOnTime2(
   return callOnTime2(replacementToken, path, init);
 }
 
+export async function getAuthenticatedOnTime2UserId(accountId:string):Promise<number> {
+  const cached=upstreamUserIds.get(accountId);
+  if(cached && cached.expiresAt>Date.now()) return cached.userId;
+  // Existing accounts need one authenticated login to obtain the authoritative user ID.
+  await renewToken(accountId);
+  const identity=upstreamUserIds.get(accountId);
+  if(!identity || identity.expiresAt<=Date.now()) throw new Error("OnTime2 login did not return a valid user ID; notifications unavailable.");
+  return identity.userId;
+}
+
 export async function disconnectOnTime2Account(accountId: string) {
+  upstreamUserIds.delete(accountId);
   await prisma.onTime2Account.delete({ where: { id: accountId } });
 }
 
