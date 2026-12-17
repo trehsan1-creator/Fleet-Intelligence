@@ -44,7 +44,7 @@ function tokenExpiry(accessToken: string): Date | null {
 export async function signInToOnTime2(
   identifierInput: string,
   password: string
-): Promise<{ accessToken: string; expiresAt: Date | null }> {
+): Promise<{ accessToken: string; expiresAt: Date | null; userId: number | null }> {
   const identifier = normalizeIdentifier(identifierInput);
   const isEmail = identifier.includes("@");
   const body = isEmail
@@ -72,7 +72,7 @@ export async function signInToOnTime2(
   }
 
   const payload = await response.json().catch(() => null) as
-    | { tokens?: { accessToken?: unknown } }
+    | { tokens?: { accessToken?: unknown }; userDetails?: { id?: unknown } }
     | null;
 
   if (response.status === 401 || response.status === 400) {
@@ -97,7 +97,9 @@ export async function signInToOnTime2(
     );
   }
 
-  return { accessToken, expiresAt: tokenExpiry(accessToken) };
+  const rawUserId = payload?.userDetails?.id;
+  const userId = typeof rawUserId === "number" && Number.isInteger(rawUserId) && rawUserId > 0 && rawUserId <= 2147483647 ? rawUserId : null;
+  return { accessToken, expiresAt: tokenExpiry(accessToken), userId };
 }
 
 export async function callOnTime2(
