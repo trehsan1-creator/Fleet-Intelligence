@@ -28,5 +28,10 @@ jobs:
         run: npx prisma validate
       - name: Type check
         run: npm run typecheck
+      - name: Test intelligence report adapters
+        run: |
+          npx tsc src/lib/intelligence-reports.ts --target ES2022 --module commonjs --skipLibCheck --strict --outDir .test-build
+          node --test tests/intelligence-reports.test.cjs
+          rm -rf .test-build
       - name: Build
         run: npm run build
