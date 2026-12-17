@@ -28,6 +28,13 @@ A Persian-first, multi-user fleet intelligence platform for OnTime2 / Radyab Are
   - `get_device_route_history`
   - `get_device_trip_history`
   - `get_device_stop_history`
+  - `get_device_event_history`
+  - `get_device_performance_report`
+  - `get_device_health_report`
+  - `get_geofence_intelligence`
+  - `get_maintenance_overview`
+  - `get_fleet_alerts`
+  - `resolve_location`
 - A `fleet-operations-briefing` prompt for a Persian operational summary.
 - Prisma schema and PostgreSQL migrations.
 - GitHub Actions CI for schema validation, type checking, and build.
@@ -78,6 +85,42 @@ Example arguments:
 ```
 
 All three tools use the existing account-bound authentication and are read-only. History availability depends on OnTime2 retention and report permissions. No new database migration is required.
+
+## Farzam Intelligence 1.1 — operational intelligence
+
+Seven additive, read-only MCP tools based on the supplied OnTime2 OpenAPI 3.0.4 specification. Existing 13 tool names, API keys, OAuth flow and MCP URL remain unchanged. No database migration or new runtime dependency is needed.
+
+| Tool | Modes / source GET endpoints | Input |
+| --- | --- | --- |
+| get_device_event_history | Event, Command | deviceId, from, to (31 days), kind, pageNumber, pageSize, optional event types |
+| get_device_performance_report | DailySummary, Summary, Dashboards/Device/{id}/DailyData | deviceId; mode daily/summary (31 days) or today (no dates); offset/limit |
+| get_device_health_report | HourlyReport, AttributeReport | deviceId, from, to; mode hourly (24 hours), attribute (7 days); attribute power/speed/temp |
+| get_geofence_intelligence | Geofences, GeofenceSummary, Heatmap | mode list, summary (31 days), heatmap (7 days); deviceId required for history modes; optional geofenceId for summary |
+| get_maintenance_overview | Maintenances, Maintenances/Logs | mode due or logs (31 days); optional deviceId; logs accept maintenanceId and date range |
+| get_fleet_alerts | Dashboards/User/{authenticatedUserId}/Notifications | category all/alarms/maintenance/system; pageNumber/pageSize |
+| resolve_location | App/ReverseGeocode | latitude, longitude |
+
+- Report names in the table are relative to /v1/Reports unless otherwise indicated. All requests use the account-bound transport and the user's upstream permissions. No user ID can be supplied by an LLM for notification access; the service obtains it from userDetails.id during authenticated sign-in. A bounded 15-minute per-account in-memory cache avoids repeated logins. Existing users may need an automatic re-login on first alerts access.
+- The date-range limits above are Farzam safety limits, not claims about API retention. ISO 8601 timestamps require a timezone. API results preserve nulls and original units; normalized distanceKm and averageSpeedKmh are added where documented. Fuel values are source reports, not verified sensor readings.
+- Local report pagination uses nextOffset; upstream event pages use nextPageNumber. Notification totals and maintenance-log totals are not documented. The response states when counts are unknown. Heatmap counts are point density, not visits. Maximum upstream response size is 4 MiB.
+- Operational scalar fields are allowlisted; command credentials, arbitrary nested event/notification attributes, and owner contact details are not intentionally exposed. Free-form user text remains untrusted data.
+- Invalid report shapes, permission failures and unsupported attribute values are surfaced rather than invented. Reverse geocode has no documented response schema; only recognized address fields or plain-text addresses are accepted.
+- No control, configuration, relay, SMS sending, deletion, or background monitoring is introduced. SignalR is deferred.
+- New adapters have automated fixture tests. Actual upstream availability, permissions, report shapes and data values must be confirmed using a connected account.
+
+Examples:
+
+```json
+{"deviceId":4,"from":"2026-12-03T00:00:00+03:30","to":"2026-12-04T00:00:00+03:30","mode":"daily"}
+```
+
+```json
+{"deviceId":4,"from":"2026-12-03T00:00:00+03:30","to":"2026-12-04T00:00:00+03:30","mode":"attribute","attribute":"power"}
+```
+
+```json
+{"category":"alarms","pageNumber":1,"pageSize":20}
+```
 
 ## MCP connection setup
 

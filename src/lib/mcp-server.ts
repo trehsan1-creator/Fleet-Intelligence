@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { requestOnTime2 } from "@/lib/account-service";
+import { getAuthenticatedOnTime2UserId, requestOnTime2 } from "@/lib/account-service";
+import { eventHistory, performanceReport, healthReport, geofenceIntelligence, maintenanceOverview, fleetAlerts, resolveLocation } from "@/lib/intelligence-reports";
 import { oauthAuthorizationChallenge } from "@/lib/oauth-service";
 
 type JsonObject = Record<string, unknown>;
@@ -276,7 +277,7 @@ async function fetchHistoryReport(accountId: string, kind: ReportKind, input: Hi
 export function createFleetMcpServer(accountId: string | null) {
   const server = new McpServer({
     name: "fleet-intelligence",
-    version: "1.0.0"
+    version: "1.1.0"
   });
 
   server.registerTool(
@@ -556,6 +557,87 @@ export function createFleetMcpServer(accountId: string | null) {
       catch(error) { return errorResult(error); }
     });
   }
+
+
+  // Version 1.1: small, mode-based tools, shared per-account transport, no write operations.
+  const reportId = z.union([z.number().int().positive().max(2147483647), z.string().regex(/^[1-9][0-9]{0,9}$/)]);
+  const dates = {
+    from: z.string().datetime({offset:true}).describe("Start ISO 8601 with timezone"),
+    to: z.string().datetime({offset:true}).describe("End ISO 8601 with timezone")
+  };
+  const optionalDates = {from:dates.from.optional(),to:dates.to.optional()};
+  const upstreamPage = {
+    pageNumber:z.number().int().min(1).max(10000).optional(),
+    pageSize:z.number().int().min(1).max(100).optional()
+  };
+  const outputPage = {
+    offset:z.number().int().min(0).max(1000000).optional(),
+    limit:z.number().int().min(1).max(100).optional()
+  };
+  const protectedConfig = {_meta:protectedToolMeta,annotations:{readOnlyHint:true,openWorldHint:true}};
+  server.registerTool("get_device_event_history",{
+    title:"Device events and command history",
+    description:"تاریخچه رویدادهای واقعی و فرمان‌های ثبت‌شده یک دستگاه، حداکثر ۳۱ روز. kind=event یا command؛ فرمان ارسال نمی‌کند. types فقط برای event، صفحه بعد با nextPageNumber. داده‌های حساس فرمان حذف می‌شوند.",
+    inputSchema:z.object({deviceId:reportId,...dates,...upstreamPage,kind:z.enum(["event","command"]).optional(),types:z.array(z.string().trim().min(1).max(64)).max(20).optional()}),
+    ...protectedConfig
+  },async(input)=>{
+    if(!accountId)return authenticationRequiredResult();
+    try{return jsonResult(await eventHistory(requestOnTime2,accountId,input));}catch(error){return errorResult(error);}
+  });
+  server.registerTool("get_device_performance_report",{
+    title:"Device performance report",
+    description:"عملکرد دستگاه: daily (پیش‌فرض، خلاصه روزانه) یا summary (کل بازه تا ۳۱ روز)، یا today (داشبورد روزانه بدون تاریخ). مسافت، زمان موتور و حرکت، توقف، درجا کار کردن و سوخت گزارش‌شده در صورت وجود؛ واحدها در خروجی. رکورد روز خالی لزوماً به معنی عدم فعالیت نیست.",
+    inputSchema:z.object({deviceId:reportId,mode:z.enum(["daily","summary","today"]).optional(),...optionalDates,...outputPage}),
+    ...protectedConfig
+  },async(input)=>{
+    if(!accountId)return authenticationRequiredResult();
+    try{return jsonResult(await performanceReport(requestOnTime2,accountId,input));}catch(error){return errorResult(error);}
+  });
+  server.registerTool("get_device_health_report",{
+    title:"Device power and telemetry health",
+    description:"گزارش سلامت مبتنی بر داده واقعی: hourly (پیش‌فرض، میانگین ساعتی ولتاژ و سرعت تا ۲۴ ساعت)، یا attribute (power/speed/temp تا ۷ روز). تشخیص علت خرابی قطعی نیست؛ واحد خام در صورت نامشخص بودن مشخص می‌شود.",
+    inputSchema:z.object({deviceId:reportId,...dates,mode:z.enum(["hourly","attribute"]).optional(),attribute:z.enum(["power","speed","temp"]).optional(),...outputPage}),
+    ...protectedConfig
+  },async(input)=>{
+    if(!accountId)return authenticationRequiredResult();
+    try{return jsonResult(await healthReport(requestOnTime2,accountId,input));}catch(error){return errorResult(error);}
+  });
+  server.registerTool("get_geofence_intelligence",{
+    title:"Geofence and movement density reports",
+    description:"mode=list فهرست محدوده‌های مجاز حساب، summary خلاصه داخل/خارج محدوده برای یک دستگاه تا ۳۱ روز، heatmap تراکم نقاط ثبت‌شده یک دستگاه تا ۷ روز (نه تعداد مراجعه). در summary و heatmap شناسه دستگاه و تاریخ الزامی‌اند. بدون تغییر محدوده.",
+    inputSchema:z.object({mode:z.enum(["list","summary","heatmap"]).optional(),deviceId:reportId.optional(),geofenceId:z.number().int().positive().max(2147483647).optional(),...optionalDates,...upstreamPage,...outputPage}),
+    ...protectedConfig
+  },async(input)=>{
+    if(!accountId)return authenticationRequiredResult();
+    try{return jsonResult(await geofenceIntelligence(requestOnTime2,accountId,input));}catch(error){return errorResult(error);}
+  });
+  server.registerTool("get_maintenance_overview",{
+    title:"Maintenance due and service logs",
+    description:"mode=due سرویس‌های تعریف‌شده و باقی‌مانده زمان/مسافت، یا logs سوابق سرویس در بازه تا ۳۱ روز. deviceId اختیاری؛ وضعیت موعد فقط طبق داده باقی‌مانده API. ثبت یا حذف سرویس انجام نمی‌شود.",
+    inputSchema:z.object({deviceId:reportId.optional(),mode:z.enum(["due","logs"]).optional(),maintenanceId:z.number().int().positive().max(2147483647).optional(),...optionalDates,...upstreamPage,...outputPage}),
+    ...protectedConfig
+  },async(input)=>{
+    if(!accountId)return authenticationRequiredResult();
+    try{return jsonResult(await maintenanceOverview(requestOnTime2,accountId,input));}catch(error){return errorResult(error);}
+  });
+  server.registerTool("get_fleet_alerts",{
+    title:"Fleet account alerts",
+    description:"اعلان‌های حساب متصل: all، alarms، maintenance یا system. صفحه‌بندی؛ شناسه کاربر از لاگین معتبر حساب تعیین می‌شود و قابل ارسال از مدل نیست. تعداد کل در Swagger مشخص نشده است.",
+    inputSchema:z.object({category:z.enum(["all","alarms","maintenance","system"]).optional(),...upstreamPage}),
+    ...protectedConfig
+  },async(input)=>{
+    if(!accountId)return authenticationRequiredResult();
+    try{return jsonResult(await fleetAlerts(requestOnTime2,accountId,await getAuthenticatedOnTime2UserId(accountId),input));}catch(error){return errorResult(error);}
+  });
+  server.registerTool("resolve_location",{
+    title:"Resolve coordinates to address",
+    description:"تبدیل عرض و طول جغرافیایی به آدرس از OnTime2؛ مختصات واقعی GPS وارد کنید. اگر API آدرس ندهد حدس زده نمی‌شود.",
+    inputSchema:z.object({latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180)}),
+    ...protectedConfig
+  },async(input)=>{
+    if(!accountId)return authenticationRequiredResult();
+    try{return jsonResult(await resolveLocation(requestOnTime2,accountId,input));}catch(error){return errorResult(error);}
+  });
 
   server.registerPrompt(
     "fleet-operations-briefing",
